@@ -49,8 +49,20 @@ def read_key():
 
 
 def get_token(key):
-    st, body, hdrs = http(TOKEN_URL, {"Authorization": "ApiKey " + key}, "POST")
+    import time
+    for tentativo in range(4):
+        try:
+            st, body, hdrs = http(TOKEN_URL, {"Authorization": "ApiKey " + key}, "POST")
+        except Exception as e:
+            st, body, hdrs = 0, str(e).encode(), {}
+        if st == 200 or (400 <= st < 500 and st != 429):
+            break
+        if tentativo < 3:  # errore del server/rete: riprovo dopo una pausa
+            print(f"Garmin non risponde (HTTP {st}), riprovo tra {20 * (tentativo + 1)} s…")
+            time.sleep(20 * (tentativo + 1))
     if st != 200:
+        if st == 0 or st >= 500 or st == 429:
+            sys.exit(f"Garmin non raggiungibile (HTTP {st}): problema temporaneo del server, la chiave non c'entra. Riproverà alla prossima esecuzione.\n{body[:200]!r}")
         sys.exit(f"Token rifiutato (HTTP {st}). Chiave scaduta o errata?\n{body[:300]!r}")
     text = body.decode("utf-8", "replace").strip()
     tok = None
