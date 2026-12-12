@@ -318,6 +318,15 @@
       pv.push(Math.round(s / c * 100)); ph.push(hc ? Math.round(hs / hc) : 0);
     }
     out.prof = { b: B, v: pv, h: hasHR ? ph : null };
+    if (A.length && A.some(x => !isNaN(x))) {
+      const As = smooth(A.map((x, i) => isNaN(x) ? NaN : x), 15), pa = []; let a0 = null, last = 0;
+      for (let b = 0; b < nb; b++) {
+        let s = 0, c = 0; for (let i = b * B; i < Math.min(n, (b + 1) * B); i++) { if (!isNaN(As[i])) { s += As[i]; c++; } }
+        if (c) { const m = s / c; if (a0 === null) a0 = m; last = Math.round((m - a0) * 10); }
+        pa.push(last);
+      }
+      if (a0 !== null) { out.prof.a0 = Math.round(a0 * 10) / 10; out.prof.a = pa; }
+    }
     out.geo = encodeGeo(fit.records);
     return out;
   }

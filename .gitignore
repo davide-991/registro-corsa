@@ -1,0 +1,11 @@
+# non pubblicare mai: dati in chiaro, chiavi, password, file scaricati
+data.json
+fit_garmin/
+garmin_key.txt
+garmin_state.json
+passphrase.txt
+update_state.json
+sync.log
+__pycache__/
+health_apple.json
+health_garmin/
