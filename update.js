@@ -65,7 +65,9 @@ if (hsig !== state.hsig && (fs.existsSync(HAF) || gfiles.length)) {
   console.log('  salute: ' + Object.keys(hl.days).length + ' giorni (Apple ' + Object.values(hl.days).filter(d => d.a).length + ', Garmin ' + Object.values(hl.days).filter(d => d.g).length + ')');
 }
 
-if (!added && !altFilled && !hchanged && !force && fs.existsSync(P('data.enc')) && fs.existsSync(P('index.html'))) { console.log('Nessuna novità (corse o salute).'); process.exit(0); }
+// Se la pagina (template/engine/health) è più nuova di index.html, rigenera da sola
+const _force = force || (fs.existsSync(P('index.html')) && ['template.html','engine.js','health.js'].some(f => fs.existsSync(P(f)) && fs.statSync(P(f)).mtimeMs > fs.statSync(P('index.html')).mtimeMs + 1000));
+if (!added && !altFilled && !hchanged && !_force && fs.existsSync(P('data.enc')) && fs.existsSync(P('index.html'))) { console.log('Nessuna novità (corse o salute).'); process.exit(0); }
 
 if (added || altFilled || hchanged) { const n = new Date(); data.updated = localDate(n.getTime() / 1000) + ' ' + pad(n.getHours()) + ':' + pad(n.getMinutes()); }
 const json = JSON.stringify(data, (k, v) => typeof v === 'number' ? +v.toFixed(4) : v);

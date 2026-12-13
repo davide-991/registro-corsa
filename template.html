@@ -180,6 +180,8 @@ const store={db:null,
       const err=e=>{console.warn('db',e&&e.code);S.mode='local';this.loadLocal()};
       this.db.collection('corr').onSnapshot(s=>{S.corr={};s.docs.forEach(d=>{const v=d.data();if(v&&v.cat)S.corr[d.id]=v});first<3?done():recompute(true)},err);
       this.db.collection('runs').onSnapshot(s=>{S.extra=[];s.docs.forEach(d=>{try{const v=d.data();S.extra.push(JSON.parse(v.j))}catch(e){}});first<3?done():recompute(true)},err);
+      try{this.db.collection('health').onSnapshot(s=>{const days={};let n=0;s.docs.forEach(d=>{try{const v=JSON.parse(d.data().j);Object.assign(days,v.days||{});n++}catch(e){}});
+        if(n){S.healthLocal={v:1,days};_HD=null;idb.set('health_local',S.healthLocal);if(S.tab==='salute'&&typeof draw==='function')draw()}},e=>console.warn('health db',e&&e.code))}catch(e){}
       this.db.doc('cfg/main').onSnapshot(s=>{if(s.exists){try{const c=JSON.parse(s.data().j);S.cfg=Object.assign({},E.DEFAULT_CFG,c)}catch(e){}}first<3?done():(syncCfgInputs(),recompute(true))},err);
     }else this.loadLocal();
   },
@@ -193,6 +195,10 @@ const store={db:null,
   async saveCorr(id,o){S.corr[id]=o;if(this.db&&S.mode==='db'){try{await this.db.collection('corr').doc(id).set(o)}catch(e){toast('Salvataggio non riuscito: '+(e&&e.code||'errore')+' (accesso in sola lettura?)')}}else this.lsSet('reg_corr',S.corr)},
   async delCorr(id){delete S.corr[id];if(this.db&&S.mode==='db'){try{await this.db.collection('corr').doc(id).delete()}catch(e){toast('Operazione non riuscita')}}else this.lsSet('reg_corr',S.corr)},
   async saveCfg(){const c=Object.assign({},S.cfg);if(this.db&&S.mode==='db'){try{await this.db.doc('cfg/main').set({j:JSON.stringify(c)})}catch(e){toast('Impostazioni non salvate: '+(e&&e.code||'errore'))}}else this.lsSet('reg_cfg',c)},
+  async saveHealth(hl){if(!(this.db&&S.mode==='db'))return false;
+    try{const by={};for(const k of Object.keys(hl.days||{}))(by[k.slice(0,7)]=by[k.slice(0,7)]||{})[k]=hl.days[k];
+      for(const m of Object.keys(by))await this.db.collection('health').doc(m).set({j:JSON.stringify({days:by[m]})});return true}catch(e){toast('Salute non sincronizzata: '+(e&&e.code||'errore'));return false}},
+  async delHealth(ms){if(!(this.db&&S.mode==='db'))return;try{for(const m of ms)await this.db.collection('health').doc(m).delete()}catch(e){}},
   async saveRun(r){if(this.db&&S.mode==='db'){try{await this.db.collection('runs').doc(r.id).set({j:JSON.stringify(r),t0:r.t0});return true}catch(e){toast('Attività non salvata: '+(e&&e.code||'errore'));return false}}else{S.extra.push(r);this.lsSet('reg_runs',S.extra);return true}}
 };
 
@@ -2283,8 +2289,8 @@ function statoHTML(){
 /* import Apple Salute dal browser (export.zip o export.xml, letto a blocchi) */
 function healthPanelHTML(){
   const n=S.healthLocal&&S.healthLocal.days?Object.keys(S.healthLocal.days).length:0,m=S.health&&S.health.days?Object.keys(S.health.days).length:0;
-  return '<div class="panel"><h2>Salute: Apple Salute</h2><p class="note">Sull’iPhone: app Salute → la tua foto in alto a destra → <b>Esporta tutti i dati sanitari</b>. Ti dà <code>export.zip</code>: caricalo qui sotto (anche da 1 GB, lo leggo a blocchi senza estrarlo). Uso solo i dati di salute (riposo, HRV, sonno, passi, VO₂max, peso): le corse restano quelle di Strava/Garmin. I dati restano nel tuo browser; per averli nella pagina pubblicata usa <code>node apple_health.js export.zip</code>.</p>'+
-   '<div class="row"><button class="btn pri" id="b_ah">Scegli export.zip o export.xml</button><button class="btn" id="b_ah_rm"'+(n?'':' disabled')+'>Rimuovi dal browser</button><input type="file" id="ah_in" accept=".zip,.xml,application/zip,text/xml" hidden></div>'+
+  return '<div class="panel"><h2>Salute: Apple Salute</h2><p class="note">Sull’iPhone: app Salute → la tua foto in alto a destra → <b>Esporta tutti i dati sanitari</b>. Ti dà <code>export.zip</code>: caricalo qui sotto (anche da 1 GB, lo leggo a blocchi senza estrarlo). Uso solo i dati di salute (riposo, HRV, sonno, passi, VO₂max, peso): le corse restano quelle di Strava/Garmin. Li salvo anche nel database dell’artifact, così li vedi da ogni dispositivo in cui apri questa pagina. Per averli nella pagina ospitata su GitHub usa <code>node apple_health.js export.zip</code>.</p>'+
+   '<div class="row"><button class="btn pri" id="b_ah">Scegli export.zip o export.xml</button><button class="btn" id="b_ah_ex"'+(n?'':' disabled')+'>Scarica health_apple.json</button><button class="btn" id="b_ah_rm"'+(n?'':' disabled')+'>Rimuovi dal browser</button><input type="file" id="ah_in" accept=".zip,.xml,application/zip,text/xml" hidden></div>'+
    '<div class="note" id="ah_msg" style="margin-top:8px">'+(n?'Importati su questo browser: '+n+' giorni.':'')+(m?' Nella pagina: '+m+' giorni di salute.':'')+'</div></div>';
 }
 async function importAppleHealth(file,say){
@@ -2311,11 +2317,18 @@ function healthBind(){
       const days=await importAppleHealth(f,msg),ks=Object.keys(days).sort();
       if(!ks.length)throw new Error('nessun dato di salute riconosciuto: è export.xml di Apple Salute?');
       const hl=HEALTH.mergeInto({days:{}},'a',days);hl.v=1;S.healthLocal=hl;_HD=null;
-      const ok=await idb.set('health_local',hl);
-      msg('Importati '+ks.length+' giorni ('+ks[0]+' → '+ks[ks.length-1]+')'+(ok?'':' · non salvati nel browser, vanno ricaricati alla prossima apertura'));toast('Salute Apple importata');
+      const ok=await idb.set('health_local',hl);const sy=await store.saveHealth(hl);
+      msg('Importati '+ks.length+' giorni ('+ks[0]+' → '+ks[ks.length-1]+')'+(sy?' · sincronizzati: li vedi anche dagli altri dispositivi':ok?'':' · non salvati nel browser, vanno ricaricati alla prossima apertura'));toast('Salute Apple importata');
     }catch(err){msg('Errore: '+err.message);toast('Importazione non riuscita')}
   };
-  $('#b_ah_rm').onclick=async()=>{S.healthLocal=null;_HD=null;await idb.set('health_local',null);msg('Rimossi dal browser.');$('#b_ah_rm').disabled=true};
+  $('#b_ah_ex').onclick=async()=>{
+    const src=(S.healthLocal&&S.healthLocal.days)||{},days={};
+    for(const k of Object.keys(src).sort()){const a=src[k]&&src[k].a;if(a&&Object.keys(a).length)days[k]=a}
+    if(!Object.keys(days).length){msg('Nessun dato Apple da esportare.');return}
+    const txt=JSON.stringify({v:1,creato:new Date().toISOString().slice(0,10),days});
+    try{const d=await claude.use('downloads');if(!d)throw 0;await d.save({filename:'health_apple.json',data:txt});msg('Salvato health_apple.json: mettilo nella cartella registro-sync, poi node update.js --force e git push.')}catch(e){msg('Download non disponibile in questa vista: aprila nel browser del PC.')}
+  };
+  $('#b_ah_rm').onclick=async()=>{const ms=[...new Set(Object.keys((S.healthLocal&&S.healthLocal.days)||{}).map(k=>k.slice(0,7)))];S.healthLocal=null;_HD=null;await idb.set('health_local',null);await store.delHealth(ms);msg('Rimossi.');$('#b_ah_rm').disabled=true};
 }
 
 /* --- strade OpenStreetMap (caricate dall'utente da osm_strade.json, salvate nel browser) --- */

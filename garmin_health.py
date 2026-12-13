@@ -17,16 +17,32 @@ OUT = os.path.join(G.HERE, "health_garmin")
 STATE = os.path.join(G.HERE, "health_garmin_state.json")
 
 def endpoints(day, name):
+    # Percorsi della Personal API ufficiale (verificati sul sorgente di indaco/garmin-personal-mcp).
+    # readiness e maxmet: nel tuo probe maxmet rispondeva (vuoto), readiness 404: restano come prova non bloccante.
     return {
-        "summary":   (f"/usersummary-service/usersummary/daily/{name}", {"calendarDate": day}),
-        "sleep":     (f"/wellness-service/wellness/dailySleepData/{name}", {"date": day, "nonSleepBufferMinutes": 60}),
-        "hrv":       (f"/hrv-service/hrv/{day}", None),
+        "summary": ("/usersummary-service/usersummary/daily", {"calendarDate": day}),
+        "sleep":   ("/sleep-service/sleep/dailySleep", {"date": day}),
+        "hrv":     (f"/hrv-service/hrv/daily/{day}/{day}", None),
+        "weight":  (f"/weight-service/weight/range/{day}/{day}", None),
         "readiness": (f"/metrics-service/metrics/trainingreadiness/{day}", None),
-        "maxmet":    (f"/metrics-service/metrics/maxmet/daily/{day}/{day}", None),
-        "weight":    (f"/weight-service/weight/dateRange", {"startDate": day, "endDate": day}),
+        "maxmet":  (f"/metrics-service/metrics/maxmet/daily/{day}/{day}", None),
     }
 
+def fix(k, d):
+    """Adatta la risposta alla forma che si aspetta health.js."""
+    if k == "hrv" and isinstance(d, dict):
+        s = d.get("hrvSummaries")
+        return {"hrvSummary": s[0]} if isinstance(s, list) and s else None
+    return d
+
 def get_json(path, tok, params):
+    if isinstance(path, list):  # più percorsi alternativi: usa il primo che risponde
+        why = "nessun percorso"
+        for p, q in path:
+            d, why = get_json(p, tok, q)
+            if d is not None and d != {} and d != []:
+                return d, why + " (" + p.split("/")[1] + ")"
+        return None, why
     try:
         st, body, _ = G.api(path, tok, params)
     except Exception as e:  # rete, timeout…
@@ -56,9 +72,12 @@ def main():
     print("Utente Garmin:", name or "(non letto)")
     today = dt.date.today()
     if a.probe:
-        day = (today - dt.timedelta(days=1)).isoformat()
-        for k, (path, par) in endpoints(day, name or "").items():
+        day = (today - dt.timedelta(days=getattr(a,"probe_days",1))).isoformat()
+        print("Data di prova:", day)
+        for k, v in endpoints(day, name or "").items():
+            path, par = (v, None) if isinstance(v, list) else v
             d, why = get_json(path, tok, par)
+            d = fix(k, d) if d is not None else d
             print(f"[{k}] {why}")
             if d is not None:
                 print("   ", json.dumps(d)[:300])
@@ -70,9 +89,11 @@ def main():
     while day <= today:
         ds = day.isoformat()
         raw = {"date": ds}
-        for k, (path, par) in endpoints(ds, name or "").items():
+        for k, v in endpoints(ds, name or "").items():
+            path, par = (v, None) if isinstance(v, list) else v
             d, why = get_json(path, tok, par)
-            if d is not None:
+            d = fix(k, d) if d is not None else d
+            if d is not None and d != {} and d != []:
                 raw[k] = d
         if len(raw) > 1:
             json.dump(raw, open(os.path.join(OUT, ds + ".json"), "w"), ensure_ascii=False)
