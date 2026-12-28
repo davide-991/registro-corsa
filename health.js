@@ -5,7 +5,8 @@
   /* chiavi dei campi giornalieri
      rhr FC a riposo · hrv HRV ms · steps passi · kcal kcal attive · ex minuti di esercizio · vo2 VO2max · w peso kg · bf grasso %
      rr respiri/min · spo2 % · hrmin FC minima · hravg FC media · whr FC media camminando
-     sl sonno totale min · sd profondo · sr REM · sc leggero/core · sa sveglio
+     sl sonno totale min · sd profondo · sr REM · sc leggero/core · sa sveglio · sb addormentamento (min da mezzanotte, dopo mezzanotte = +1440) · sw risveglio (min da mezzanotte) · sn n. risvegli
+     hrmin/hravg/hrmax FC minima/media/massima del giorno
      (solo Garmin) bbh/bbl body battery max/min · st stress medio · rd training readiness · ss punteggio sonno */
   const QTY = {
     HKQuantityTypeIdentifierRestingHeartRate: 'rhr', HKQuantityTypeIdentifierHeartRateVariabilitySDNN: 'hrv',
@@ -46,7 +47,7 @@
       if (!s || !e || e.e <= s.e) return;
       const st = /Core$/.test(v) ? 'c' : /Deep$/.test(v) ? 'd' : /REM$/.test(v) ? 'r' : /Awake$/.test(v) ? 'a' : /InBed$/.test(v) ? 'b' : /Asleep(Unspecified)?$/.test(v) ? 'u' : null;
       if (!st || st === 'b') return;
-      this.sl.push([new Date(s.w + 9 * 3600e3).toISOString().slice(0, 10), attr(l, 'sourceName') || '', st, s.e, e.e]); this.used++; return;
+      this.sl.push([new Date(s.w + 9 * 3600e3).toISOString().slice(0, 10), attr(l, 'sourceName') || '', st, s.e, e.e, s.w, e.w]); this.used++; return;
     }
     const key = QTY[type]; if (!key) return;
     const sd = attr(l, 'startDate'); if (!sd) return;
@@ -57,7 +58,7 @@
     if (key === 'hrv' && unit === 's') v *= 1000;
     const k = sd.slice(0, 10), D = this.day(k); this.used++;
     if (SUM_SRC[key]) { const m = D['_' + key] || (D['_' + key] = {}), src = attr(l, 'sourceName') || ''; m[src] = (m[src] || 0) + v; }
-    else if (key === 'hr') { const h = D._hr || (D._hr = { s: 0, n: 0, m: 1e9 }); h.s += v; h.n++; if (v < h.m) h.m = v; }
+    else if (key === 'hr') { const h = D._hr || (D._hr = { s: 0, n: 0, m: 1e9, x: 0 }); h.s += v; h.n++; if (v < h.m) h.m = v; if (v > h.x) h.x = v; }
     else if (MEAN[key]) { const m = D['_' + key] || (D['_' + key] = [0, 0]); m[0] += v; m[1]++; }
     else if (LAST[key]) D[key] = v;
   };
@@ -67,7 +68,7 @@
       const D = this.d[k], o = {};
       for (const key of Object.keys(SUM_SRC)) { const m = D['_' + key]; if (m) { const mx = Math.max.apply(null, Object.keys(m).map(s => m[s])); if (mx > 0) o[key] = key === 'steps' ? Math.round(mx) : Math.round(mx); } }
       for (const key of Object.keys(MEAN)) { const m = D['_' + key]; if (m && m[1]) o[key] = key === 'spo2' || key === 'rr' ? r1(m[0] / m[1]) : Math.round(m[0] / m[1] * (key === 'hrv' ? 10 : 1)) / (key === 'hrv' ? 10 : 1); }
-      if (D._hr && D._hr.n) { o.hrmin = Math.round(D._hr.m); o.hravg = Math.round(D._hr.s / D._hr.n); }
+      if (D._hr && D._hr.n) { o.hrmin = Math.round(D._hr.m); o.hravg = Math.round(D._hr.s / D._hr.n); o.hrmax = Math.round(D._hr.x); }
       for (const key of Object.keys(LAST)) if (D[key] != null) o[key] = r1(D[key]);
       if (Object.keys(o).length) out[k] = o;
     }
@@ -90,6 +91,13 @@
       o.sl = Math.round(bt / 60000);
       if (m.c + m.d + m.r > 0) { o.sd = Math.round(m.d / 60000); o.sr = Math.round(m.r / 60000); o.sc = Math.round((m.c + m.u) / 60000); } 
       if (m.a > 0) o.sa = Math.round(m.a / 60000);
+      /* orari: primo inizio e ultima fine dei segmenti di sonno (non veglia) della sorgente scelta, in ora locale */
+      const sg = nights[k][best].filter(q => q[2] !== 'a');
+      if (sg.length) {
+        const w0 = Math.min.apply(null, sg.map(q => q[5])), w1 = Math.max.apply(null, sg.map(q => q[6]));
+        let b = Math.floor(w0 / 60000) % 1440; if (b < 720) b += 1440;
+        o.sb = b; o.sw = Math.floor(w1 / 60000) % 1440;
+      }
     }
     return out;
   };
@@ -129,6 +137,8 @@
     const set = (k, v, f) => { if (v !== null && v !== undefined) o[k] = f ? f(v) : v; };
     set('rhr', first(S.restingHeartRate, SD.restingHeartRate, SL.restingHeartRate), Math.round);
     set('hrmin', first(S.minHeartRate), Math.round);
+    set('hrmax', first(S.maxHeartRate), Math.round);
+    set('hravg', first(S.averageHeartRate, S.avgHeartRate), Math.round);
     set('steps', first(S.totalSteps), Math.round);
     set('kcal', first(S.activeKilocalories), Math.round);
     const ex = (num(S.moderateIntensityMinutes) || 0) + 2 * (num(S.vigorousIntensityMinutes) || 0); if (ex > 0) o.ex = ex;
@@ -140,6 +150,12 @@
     const sec = x => x === null ? null : Math.round(x / 60);
     set('sl', sec(first(SD.sleepTimeSeconds)));
     set('sd', sec(first(SD.deepSleepSeconds))); set('sr', sec(first(SD.remSleepSeconds))); set('sc', sec(first(SD.lightSleepSeconds))); set('sa', sec(first(SD.awakeSleepSeconds)));
+    /* orari di sonno: i timestamp "Local" sono ora locale scritta come UTC (ms); ripiego sul GMT con il fuso del sistema */
+    const wallMin = (loc, gmt) => { let t = num(loc); if (t !== null) return Math.floor(t / 60000) % 1440; t = num(gmt); if (t === null) return null; const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); };
+    const bm = wallMin(SD.sleepStartTimestampLocal, SD.sleepStartTimestampGMT), wm = wallMin(SD.sleepEndTimestampLocal, SD.sleepEndTimestampGMT);
+    if (bm !== null) o.sb = bm < 720 ? bm + 1440 : bm;
+    if (wm !== null) o.sw = wm;
+    set('sn', first(SD.awakeCount), Math.round);
     const sc = SD.sleepScores && SD.sleepScores.overall; set('ss', first(sc && sc.value, SD.sleepScore), Math.round);
     const R = Array.isArray(raw.readiness) ? raw.readiness[0] : raw.readiness; set('rd', first(R && R.score), Math.round);
     const M = Array.isArray(raw.maxmet) ? raw.maxmet[0] : raw.maxmet; const g = M && (M.generic || M); set('vo2', first(g && g.vo2MaxPreciseValue, g && g.vo2MaxValue), r1);
